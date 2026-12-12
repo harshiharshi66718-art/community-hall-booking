@@ -353,8 +353,32 @@ function convertLegacyRatesToINR() {
   }
 }
 
+// On the live site, the admin login always matches ADMIN_EMAIL and ADMIN_PASSWORD,
+// so changing them in the host's settings and redeploying resets it.
+function syncAdminAccount() {
+  if (!isProduction) return;
+  const email = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const password = (process.env.ADMIN_PASSWORD || '').trim();
+  if (!email || password.length < 10) return;
+
+  const existing = db.prepare('SELECT id, password_hash, role FROM users WHERE email = ?').get(email);
+  if (existing && existing.role === 'admin' && bcrypt.compareSync(password, existing.password_hash)) return;
+
+  const hash = bcrypt.hashSync(password, 10);
+  if (existing) {
+    db.prepare("UPDATE users SET password_hash = ?, role = 'admin' WHERE id = ?").run(hash, existing.id);
+  } else {
+    db.prepare(`
+      INSERT INTO users (full_name, email, phone, organization, password_hash, role)
+      VALUES (?, ?, ?, ?, ?, 'admin')
+    `).run('Administrator', email, '-', '', hash);
+  }
+  console.log('Administrator account updated from settings.');
+}
+
 initSchema();
 seedDatabase();
+syncAdminAccount();
 convertLegacyRatesToINR();
 
 module.exports = { db, UPLOADS_HALLS_DIR };
