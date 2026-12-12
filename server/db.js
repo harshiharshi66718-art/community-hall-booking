@@ -15,7 +15,7 @@ if (!fs.existsSync(UPLOADS_HALLS_DIR)) {
 
 const DB_PATH = path.join(DATA_DIR, 'community_hall.db');
 const db = openDatabase(DB_PATH);
-const isProduction = process.env.NODE_ENV === 'production';
+const isProduction = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER);
 
 function initSchema() {
   db.exec(`
