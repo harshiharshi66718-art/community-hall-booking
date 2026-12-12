@@ -50,9 +50,21 @@ function createRemoteDb(url, authToken) {
   };
 }
 
+// Copy-pasting often adds line breaks, spaces or quotes, which break the connection.
+function cleanSetting(value = '') {
+  return value.replace(/[\s"'`]/g, '');
+}
+
 function openDatabase(localPath) {
-  const url = process.env.TURSO_DATABASE_URL;
-  if (url) return createRemoteDb(url, process.env.TURSO_AUTH_TOKEN);
+  const url = cleanSetting(process.env.TURSO_DATABASE_URL);
+  if (url) {
+    const token = cleanSetting(process.env.TURSO_AUTH_TOKEN);
+    const isFile = !url.includes('://');
+    if (!isFile && !/^[A-Za-z0-9._-]+$/.test(token)) {
+      throw new Error('TURSO_AUTH_TOKEN is missing or not a valid token. Create a new token in Turso and paste only the token.');
+    }
+    return createRemoteDb(url, token);
+  }
 
   if (process.env.RENDER) {
     // Render erases local files on every restart, so never fall back to one there.
