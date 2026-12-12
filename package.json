@@ -1,0 +1,30 @@
+{
+  "name": "civicspace",
+  "version": "1.0.0",
+  "description": "",
+  "main": "server/index.js",
+  "scripts": {
+    "server": "node server/index.js",
+    "client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "start": "node server/index.js",
+    "render-build": "npm ci && npm --prefix client ci --include=dev && npm run build",
+    "test": "node tests/e2e-verify.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "libsql": "^0.5.29",
+    "multer": "^2.5.0",
+    "qrcode": "^1.5.4"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}
