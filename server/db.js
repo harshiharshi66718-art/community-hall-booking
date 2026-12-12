@@ -357,12 +357,25 @@ function convertLegacyRatesToINR() {
 // so changing them in the host's settings and redeploying resets it.
 function syncAdminAccount() {
   if (!isProduction) return;
-  const email = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-  const password = (process.env.ADMIN_PASSWORD || '').trim();
-  if (!email || password.length < 10) return;
+  // Ignore spaces or quotes accidentally pasted around the values.
+  const tidy = (value = '') => value.trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+  const email = tidy(process.env.ADMIN_EMAIL).toLowerCase();
+  const password = tidy(process.env.ADMIN_PASSWORD);
+  if (!email) {
+    console.log('ADMIN CHECK: ADMIN_EMAIL is missing, so the admin login was not updated.');
+    return;
+  }
+  if (password.length < 10) {
+    console.log(`ADMIN CHECK: ADMIN_PASSWORD has ${password.length} characters but needs at least 10, so the admin login was not updated.`);
+    return;
+  }
 
   const existing = db.prepare('SELECT id, password_hash, role FROM users WHERE email = ?').get(email);
-  if (existing && existing.role === 'admin' && bcrypt.compareSync(password, existing.password_hash)) return;
+  const ready = `ADMIN CHECK: sign in with ${email} and your ADMIN_PASSWORD (${password.length} characters).`;
+  if (existing && existing.role === 'admin' && bcrypt.compareSync(password, existing.password_hash)) {
+    console.log(ready);
+    return;
+  }
 
   const hash = bcrypt.hashSync(password, 10);
   if (existing) {
@@ -373,7 +386,7 @@ function syncAdminAccount() {
       VALUES (?, ?, ?, ?, ?, 'admin')
     `).run('Administrator', email, '-', '', hash);
   }
-  console.log('Administrator account updated from settings.');
+  console.log(ready);
 }
 
 initSchema();
