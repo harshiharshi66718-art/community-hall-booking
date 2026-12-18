@@ -1,6 +1,6 @@
 const express = require('express');
 const { db } = require('../db');
-const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requireAdminOrManager } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -45,6 +45,7 @@ router.get('/availability', (req, res) => {
       return res.status(404).json({ error: 'Hall not found.' });
     }
 
+    const blocked = db.prepare('SELECT * FROM hall_blocked_dates WHERE hall_id = ? AND blocked_date = ?').get(Number(hallId), date);
     const approvedSlots = db.prepare(`
       SELECT id, booking_code, start_time, end_time, event_title
       FROM bookings
@@ -59,8 +60,10 @@ router.get('/availability', (req, res) => {
 
     res.json({
       hallStatus: hall.availability_status,
+      isBlockedDate: Boolean(blocked),
+      blockedReason: blocked?.reason || null,
       approvedSlots,
-      hasConflict: Boolean(conflict),
+      hasConflict: Boolean(conflict) || Boolean(blocked),
       conflictBooking: conflict || null
     });
   } catch (err) {
@@ -73,8 +76,11 @@ router.get('/stats', requireAuth, (req, res) => {
   try {
     if (req.user.role === 'admin') {
       const totalUsers = db.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'user'").get().count;
+      const totalManagers = db.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'manager'").get().count;
+      const pendingManagers = db.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'manager' AND account_status = 'Pending'").get().count;
       const totalHalls = db.prepare('SELECT COUNT(*) AS count FROM halls').get().count;
-      const availableHalls = db.prepare("SELECT COUNT(*) AS count FROM halls WHERE availability_status = 'Available'").get().count;
+      const pendingHalls = db.prepare("SELECT COUNT(*) AS count FROM halls WHERE approval_status = 'Pending'").get().count;
+      const availableHalls = db.prepare("SELECT COUNT(*) AS count FROM halls WHERE availability_status = 'Available' AND approval_status = 'Approved'").get().count;
       const pendingBookings = db.prepare("SELECT COUNT(*) AS count FROM bookings WHERE status = 'Pending'").get().count;
       const approvedBookings = db.prepare("SELECT COUNT(*) AS count FROM bookings WHERE status = 'Approved'").get().count;
       const rejectedBookings = db.prepare("SELECT COUNT(*) AS count FROM bookings WHERE status = 'Rejected'").get().count;
@@ -101,7 +107,10 @@ router.get('/stats', requireAuth, (req, res) => {
 
       return res.json({
         totalUsers,
+        totalManagers,
+        pendingManagers,
         totalHalls,
+        pendingHalls,
         availableHalls,
         pendingBookings,
         approvedBookings,
@@ -113,13 +122,75 @@ router.get('/stats', requireAuth, (req, res) => {
       });
     }
 
+    if (req.user.role === 'manager') {
+      const mgrId = req.user.id;
+      const totalBookings = db.prepare(`
+        SELECT COUNT(*) AS count FROM bookings b
+        JOIN halls h ON h.id = b.hall_id
+        WHERE h.manager_id = ?
+      `).get(mgrId).count;
+      const pendingBookings = db.prepare(`
+        SELECT COUNT(*) AS count FROM bookings b
+        JOIN halls h ON h.id = b.hall_id
+        WHERE h.manager_id = ? AND b.status = 'Pending'
+      `).get(mgrId).count;
+      const approvedBookings = db.prepare(`
+        SELECT COUNT(*) AS count FROM bookings b
+        JOIN halls h ON h.id = b.hall_id
+        WHERE h.manager_id = ? AND b.status = 'Approved'
+      `).get(mgrId).count;
+      const rejectedBookings = db.prepare(`
+        SELECT COUNT(*) AS count FROM bookings b
+        JOIN halls h ON h.id = b.hall_id
+        WHERE h.manager_id = ? AND b.status = 'Rejected'
+      `).get(mgrId).count;
+      const totalRevenue = db.prepare(`
+        SELECT COALESCE(SUM(b.total_amount), 0) AS total FROM bookings b
+        JOIN halls h ON h.id = b.hall_id
+        WHERE h.manager_id = ? AND b.status = 'Approved'
+      `).get(mgrId).total;
+      const upcomingEvents = db.prepare(`
+        SELECT COUNT(*) AS count FROM bookings b
+        JOIN halls h ON h.id = b.hall_id
+        WHERE h.manager_id = ? AND b.status = 'Approved' AND b.event_date >= date('now')
+      `).get(mgrId).count;
+      const openEnquiries = db.prepare(`
+        SELECT COUNT(*) AS count FROM enquiries e
+        JOIN halls h ON h.id = e.hall_id
+        WHERE h.manager_id = ? AND e.status = 'Open'
+      `).get(mgrId).count;
+
+      const myHalls = db.prepare('SELECT id, name, availability_status, approval_status FROM halls WHERE manager_id = ?').all(mgrId);
+      const recentActivity = db.prepare(`
+        SELECT b.*, h.name AS hall_name, u.full_name AS user_name, u.phone AS user_phone
+        FROM bookings b
+        JOIN halls h ON h.id = b.hall_id
+        JOIN users u ON u.id = b.user_id
+        WHERE h.manager_id = ?
+        ORDER BY b.updated_at DESC, b.id DESC
+        LIMIT 6
+      `).all(mgrId);
+
+      return res.json({
+        totalBookings,
+        pendingBookings,
+        approvedBookings,
+        rejectedBookings,
+        totalRevenue,
+        upcomingEvents,
+        openEnquiries,
+        myHalls,
+        recentActivity
+      });
+    }
+
     const userId = req.user.id;
     const totalBookings = db.prepare('SELECT COUNT(*) AS count FROM bookings WHERE user_id = ?').get(userId).count;
     const pendingBookings = db.prepare("SELECT COUNT(*) AS count FROM bookings WHERE user_id = ? AND status = 'Pending'").get(userId).count;
     const approvedBookings = db.prepare("SELECT COUNT(*) AS count FROM bookings WHERE user_id = ? AND status = 'Approved'").get(userId).count;
     const rejectedBookings = db.prepare("SELECT COUNT(*) AS count FROM bookings WHERE user_id = ? AND status = 'Rejected'").get(userId).count;
     const cancelledBookings = db.prepare("SELECT COUNT(*) AS count FROM bookings WHERE user_id = ? AND status = 'Cancelled'").get(userId).count;
-    const availableHalls = db.prepare("SELECT COUNT(*) AS count FROM halls WHERE availability_status = 'Available'").get().count;
+    const availableHalls = db.prepare("SELECT COUNT(*) AS count FROM halls WHERE availability_status = 'Available' AND approval_status = 'Approved'").get().count;
 
     const recentActivity = db.prepare(`
       SELECT b.*, h.name AS hall_name, h.location AS hall_location
@@ -145,7 +216,7 @@ router.get('/stats', requireAuth, (req, res) => {
   }
 });
 
-router.get('/reports', requireAuth, requireAdmin, (req, res) => {
+router.get('/reports', requireAuth, requireAdminOrManager, (req, res) => {
   try {
     const { fromDate = '', toDate = '', status = 'All', hallId = 'All' } = req.query;
     let query = `
@@ -157,6 +228,11 @@ router.get('/reports', requireAuth, requireAdmin, (req, res) => {
       WHERE 1=1
     `;
     const params = [];
+
+    if (req.user.role === 'manager') {
+      query += ' AND h.manager_id = ?';
+      params.push(req.user.id);
+    }
 
     if (fromDate) {
       query += ' AND b.event_date >= ?';
@@ -180,11 +256,11 @@ router.get('/reports', requireAuth, requireAdmin, (req, res) => {
 
     const summary = {
       totalRecords: rows.length,
-      approvedCount: rows.filter(r => r.status === 'Approved').length,
-      pendingCount: rows.filter(r => r.status === 'Pending').length,
-      rejectedCount: rows.filter(r => r.status === 'Rejected').length,
-      cancelledCount: rows.filter(r => r.status === 'Cancelled').length,
-      approvedRevenue: rows.filter(r => r.status === 'Approved').reduce((acc, r) => acc + Number(r.total_amount), 0)
+      approvedCount: rows.filter((r) => r.status === 'Approved').length,
+      pendingCount: rows.filter((r) => r.status === 'Pending').length,
+      rejectedCount: rows.filter((r) => r.status === 'Rejected').length,
+      cancelledCount: rows.filter((r) => r.status === 'Cancelled').length,
+      approvedRevenue: rows.filter((r) => r.status === 'Approved').reduce((acc, r) => acc + Number(r.total_amount), 0)
     };
 
     res.json({ summary, records: rows });
@@ -199,7 +275,8 @@ router.get('/', requireAuth, (req, res) => {
     const { status = 'All', search = '', hallId = 'All' } = req.query;
     let query = `
       SELECT b.*, h.name AS hall_name, h.location AS hall_location, h.capacity AS hall_capacity,
-             h.images AS hall_images, u.full_name AS user_name, u.email AS user_email,
+             h.images AS hall_images, h.manager_id AS hall_manager_id,
+             u.full_name AS user_name, u.email AS user_email,
              u.phone AS user_phone, u.organization AS user_organization
       FROM bookings b
       JOIN halls h ON h.id = b.hall_id
@@ -208,8 +285,11 @@ router.get('/', requireAuth, (req, res) => {
     `;
     const params = [];
 
-    if (req.user.role !== 'admin') {
+    if (req.user.role === 'user') {
       query += ' AND b.user_id = ?';
+      params.push(req.user.id);
+    } else if (req.user.role === 'manager') {
+      query += ' AND h.manager_id = ?';
       params.push(req.user.id);
     }
 
@@ -228,7 +308,7 @@ router.get('/', requireAuth, (req, res) => {
 
     if (search.trim()) {
       const q = search.trim().toLowerCase();
-      bookings = bookings.filter(b =>
+      bookings = bookings.filter((b) =>
         b.booking_code.toLowerCase().includes(q) ||
         b.event_title.toLowerCase().includes(q) ||
         b.hall_name.toLowerCase().includes(q) ||
@@ -265,8 +345,16 @@ router.post('/', requireAuth, (req, res) => {
     if (!hall) {
       return res.status(404).json({ error: 'Selected community hall does not exist.' });
     }
+    if (hall.approval_status !== 'Approved') {
+      return res.status(400).json({ error: `${hall.name} is not yet approved for public bookings.` });
+    }
     if (hall.availability_status !== 'Available') {
       return res.status(400).json({ error: `${hall.name} is currently marked as ${hall.availability_status} and cannot accept bookings.` });
+    }
+
+    const blocked = db.prepare('SELECT reason FROM hall_blocked_dates WHERE hall_id = ? AND blocked_date = ?').get(hall.id, event_date);
+    if (blocked) {
+      return res.status(409).json({ error: `${hall.name} is unavailable on ${event_date}: ${blocked.reason}` });
     }
 
     const guests = Number(expected_guests);
@@ -307,9 +395,9 @@ router.post('/', requireAuth, (req, res) => {
       INSERT INTO bookings (
         booking_code, user_id, hall_id, event_title, event_purpose,
         event_date, start_time, end_time, expected_guests, special_requirements,
-        total_amount, status
+        total_amount, status, payment_status
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 'Pending')
     `).run(
       bookingCode,
       req.user.id,
@@ -336,19 +424,19 @@ router.post('/', requireAuth, (req, res) => {
       VALUES (?, 'Booking Request Submitted', ?, 'info')
     `).run(
       req.user.id,
-      `Your request ${bookingCode} for ${hall.name} on ${event_date} (${start_time}–${end_time}) is pending admin approval.`
+      `Your request ${bookingCode} for ${hall.name} on ${event_date} (${start_time}–${end_time}) is pending approval.`
     );
 
-    const admins = db.prepare("SELECT id FROM users WHERE role = 'admin'").all();
     const insertNotif = db.prepare(`
       INSERT INTO notifications (user_id, title, message, type)
       VALUES (?, 'New Booking Request', ?, 'warning')
     `);
+    const admins = db.prepare("SELECT id FROM users WHERE role = 'admin'").all();
     for (const admin of admins) {
-      insertNotif.run(
-        admin.id,
-        `New booking ${bookingCode} submitted for ${hall.name} on ${event_date} (${start_time}–${end_time}).`
-      );
+      insertNotif.run(admin.id, `New booking ${bookingCode} submitted for ${hall.name} on ${event_date} (${start_time}–${end_time}).`);
+    }
+    if (hall.manager_id) {
+      insertNotif.run(hall.manager_id, `New booking ${bookingCode} received for your hall ${hall.name} on ${event_date} (${start_time}–${end_time}).`);
     }
 
     res.status(201).json({ booking });
@@ -358,9 +446,9 @@ router.post('/', requireAuth, (req, res) => {
   }
 });
 
-router.patch('/:id/status', requireAuth, requireAdmin, (req, res) => {
+router.patch('/:id/status', requireAuth, requireAdminOrManager, (req, res) => {
   const bookingId = Number(req.params.id);
-  const { status, admin_notes = '' } = req.body;
+  const { status, admin_notes = '', payment_status } = req.body;
 
   if (!['Approved', 'Rejected', 'Pending'].includes(status)) {
     return res.status(400).json({ error: 'Invalid booking status.' });
@@ -370,7 +458,7 @@ router.patch('/:id/status', requireAuth, requireAdmin, (req, res) => {
     db.exec('BEGIN IMMEDIATE;');
 
     const booking = db.prepare(`
-      SELECT b.*, h.name AS hall_name
+      SELECT b.*, h.name AS hall_name, h.manager_id AS hall_manager_id
       FROM bookings b
       JOIN halls h ON h.id = b.hall_id
       WHERE b.id = ?
@@ -379,6 +467,11 @@ router.patch('/:id/status', requireAuth, requireAdmin, (req, res) => {
     if (!booking) {
       db.exec('ROLLBACK;');
       return res.status(404).json({ error: 'Booking not found.' });
+    }
+
+    if (req.user.role === 'manager' && booking.hall_manager_id !== req.user.id) {
+      db.exec('ROLLBACK;');
+      return res.status(403).json({ error: 'You can only manage bookings for your own community hall.' });
     }
 
     if (booking.status === 'Cancelled') {
@@ -402,11 +495,13 @@ router.patch('/:id/status', requireAuth, requireAdmin, (req, res) => {
       }
     }
 
+    const nextPayment = payment_status || (status === 'Approved' ? 'Paid' : booking.payment_status);
+
     db.prepare(`
       UPDATE bookings
-      SET status = ?, admin_notes = ?, updated_at = datetime('now')
+      SET status = ?, admin_notes = ?, payment_status = ?, updated_at = datetime('now')
       WHERE id = ?
-    `).run(status, admin_notes.trim(), bookingId);
+    `).run(status, admin_notes.trim(), nextPayment, bookingId);
 
     const notifType = status === 'Approved' ? 'success' : status === 'Rejected' ? 'error' : 'info';
     const notifTitle = `Booking ${status}`;
@@ -443,7 +538,7 @@ router.patch('/:id/cancel', requireAuth, (req, res) => {
   try {
     const bookingId = Number(req.params.id);
     const booking = db.prepare(`
-      SELECT b.*, h.name AS hall_name
+      SELECT b.*, h.name AS hall_name, h.manager_id AS hall_manager_id
       FROM bookings b
       JOIN halls h ON h.id = b.hall_id
       WHERE b.id = ?
@@ -452,7 +547,9 @@ router.patch('/:id/cancel', requireAuth, (req, res) => {
     if (!booking) {
       return res.status(404).json({ error: 'Booking not found.' });
     }
-    if (req.user.role !== 'admin' && booking.user_id !== req.user.id) {
+    const isOwner = booking.user_id === req.user.id;
+    const isHallManager = req.user.role === 'manager' && booking.hall_manager_id === req.user.id;
+    if (req.user.role !== 'admin' && !isOwner && !isHallManager) {
       return res.status(403).json({ error: 'You are not authorized to cancel this booking.' });
     }
     if (booking.status === 'Rejected' || booking.status === 'Cancelled') {
@@ -466,7 +563,7 @@ router.patch('/:id/cancel', requireAuth, (req, res) => {
 
     db.prepare(`
       UPDATE bookings
-      SET status = 'Cancelled', admin_notes = COALESCE(NULLIF(admin_notes, ''), 'Cancelled by user.'), updated_at = datetime('now')
+      SET status = 'Cancelled', admin_notes = COALESCE(NULLIF(admin_notes, ''), 'Cancelled.'), updated_at = datetime('now')
       WHERE id = ?
     `).run(bookingId);
 
@@ -474,6 +571,13 @@ router.patch('/:id/cancel', requireAuth, (req, res) => {
       INSERT INTO notifications (user_id, title, message, type)
       VALUES (?, 'Booking Cancelled', ?, 'info')
     `).run(booking.user_id, `Booking ${booking.booking_code} for ${booking.hall_name} on ${booking.event_date} has been cancelled.`);
+
+    if (booking.hall_manager_id && !isHallManager) {
+      db.prepare(`
+        INSERT INTO notifications (user_id, title, message, type)
+        VALUES (?, 'Booking Cancelled', ?, 'info')
+      `).run(booking.hall_manager_id, `Booking ${booking.booking_code} for ${booking.hall_name} on ${booking.event_date} was cancelled.`);
+    }
 
     res.json({ message: 'Booking cancelled successfully.' });
   } catch (err) {

@@ -21,13 +21,27 @@ export default function ManageHalls() {
   const loadHalls = async () => {
     setLoading(true);
     try {
-      const params = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
-      const res = await apiRequest(`/halls${params}`);
+      const params = new URLSearchParams({ includeAll: 'true' });
+      if (search.trim()) params.set('search', search.trim());
+      const res = await apiRequest(`/halls?${params.toString()}`);
       setHalls(res.halls || []);
     } catch (err) {
       addToast(err.message, 'error');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleApproval = async (hallId, approval_status) => {
+    try {
+      await apiRequest(`/halls/${hallId}/approval`, {
+        method: 'PATCH',
+        body: JSON.stringify({ approval_status })
+      });
+      addToast(`Hall listing ${approval_status.toLowerCase()}.`, 'success');
+      loadHalls();
+    } catch (err) {
+      addToast(err.message, 'error');
     }
   };
 
@@ -107,13 +121,17 @@ export default function ManageHalls() {
                   alt={hall.name}
                   className="w-full h-full object-cover"
                 />
-                <div className="absolute top-3 right-3">
+                <div className="absolute top-3 right-3 flex gap-1.5">
+                  {hall.approval_status !== 'Approved' && <StatusBadge status={hall.approval_status} />}
                   <StatusBadge status={hall.availability_status} />
                 </div>
               </div>
 
               <div className="p-5 flex-1 flex flex-col">
                 <h3 className="text-base font-bold text-navy-900">{hall.name}</h3>
+                {hall.manager_name && (
+                  <p className="text-[11px] text-teal-700 font-semibold mt-0.5">Managed by: {hall.manager_name}</p>
+                )}
                 <p className="text-xs text-slate-500 flex items-center gap-1 mt-1">
                   <MapPin className="w-3.5 h-3.5 text-teal-600" />
                   {hall.location}
@@ -128,6 +146,17 @@ export default function ManageHalls() {
                     {formatINR(hall.hourly_rate)}/hr • {formatINR(hall.daily_rate)}/day
                   </span>
                 </div>
+
+                {hall.approval_status === 'Pending' && (
+                  <div className="mt-3 flex gap-2">
+                    <button onClick={() => handleApproval(hall.id, 'Approved')} className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">
+                      Approve Listing
+                    </button>
+                    <button onClick={() => handleApproval(hall.id, 'Rejected')} className="flex-1 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">
+                      Reject
+                    </button>
+                  </div>
+                )}
 
                 <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between gap-2">
                   <select

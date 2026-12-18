@@ -35,4 +35,18 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-module.exports = { generateToken, requireAuth, requireAdmin };
+function requireManager(req, res, next) {
+  if (!req.user || req.user.role !== 'manager') {
+    return res.status(403).json({ error: 'Community Hall Manager privileges required.' });
+  }
+  next();
+}
+
+function requireAdminOrManager(req, res, next) {
+  if (!req.user || !['admin', 'manager'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Administrator or Manager privileges required.' });
+  }
+  next();
+}
+
+module.exports = { generateToken, requireAuth, requireAdmin, requireManager, requireAdminOrManager };

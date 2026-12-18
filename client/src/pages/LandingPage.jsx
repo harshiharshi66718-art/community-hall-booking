@@ -1,4 +1,3 @@
-import { DEMO_ENABLED } from '../utils/demo';
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -20,6 +19,9 @@ import { apiRequest } from '../api/client';
 import { formatINR } from '../utils/currency';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { useLanguage } from '../context/LanguageContext';
+import LanguageSelector from '../components/LanguageSelector';
+import { DEMO_ENABLED } from '../utils/demo';
 
 const FACILITY_OPTIONS = [
   'All',
@@ -35,6 +37,7 @@ const FACILITY_OPTIONS = [
 export default function LandingPage() {
   const { user, login } = useAuth();
   const { addToast } = useToast();
+  const { t } = useLanguage();
   const navigate = useNavigate();
 
   const [halls, setHalls] = useState([]);
@@ -98,12 +101,13 @@ export default function LandingPage() {
           </Link>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-            <a href="#venues" className="hover:text-navy-900 transition-colors">Community Halls</a>
-            <a href="#workflow" className="hover:text-navy-900 transition-colors">How It Works</a>
-            <a href="#portals" className="hover:text-navy-900 transition-colors">Portals</a>
+            <a href="#venues" className="hover:text-navy-900 transition-colors">{t('nav.halls')}</a>
+            <a href="#workflow" className="hover:text-navy-900 transition-colors">{t('nav.howItWorks')}</a>
+            <a href="#portals" className="hover:text-navy-900 transition-colors">{t('nav.portals')}</a>
           </nav>
 
           <div className="flex items-center gap-2.5">
+            <LanguageSelector />
             {user ? (
               <Link
                 to={user.role === 'admin' ? '/admin' : '/dashboard'}
@@ -140,13 +144,13 @@ export default function LandingPage() {
             <div className="lg:col-span-7">
               <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-500/15 border border-teal-400/30 text-teal-300 text-xs font-semibold">
                 <CalendarCheck2 className="w-3.5 h-3.5" />
-                All-in-One Community Hall Booking &amp; Management
+                {t('hero.badge')}
               </span>
               <h1 className="mt-4 text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight">
-                Book &amp; Manage Community Halls With Zero Scheduling Conflicts.
+                {t('hero.title')}
               </h1>
               <p className="mt-4 text-slate-300 text-sm sm:text-base leading-relaxed max-w-2xl">
-                Explore municipal auditoriums, neighborhood pavilions, and executive seminar rooms. Check real-time slot availability, submit event requests, and manage approvals from one unified platform.
+                {t('hero.subtitle')}
               </p>
 
               <div className="mt-7 flex flex-wrap gap-3">
@@ -155,7 +159,7 @@ export default function LandingPage() {
                   className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-sm font-semibold transition-colors"
                 >
                   <Search className="w-4 h-4" />
-                  Explore All Halls
+                  {t('hero.exploreBtn')}
                 </a>
                 {DEMO_ENABLED && (
                 <button

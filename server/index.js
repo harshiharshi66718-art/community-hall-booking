@@ -10,6 +10,7 @@ const hallRoutes = require('./routes/halls');
 const bookingRoutes = require('./routes/bookings');
 const userRoutes = require('./routes/users');
 const notificationRoutes = require('./routes/notifications');
+const enquiryRoutes = require('./routes/enquiries');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -33,6 +34,7 @@ app.use('/api/halls', hallRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/enquiries', enquiryRoutes);
 
 const clientDist = path.join(__dirname, '..', 'client', 'dist');
 if (fs.existsSync(clientDist)) {

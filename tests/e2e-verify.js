@@ -184,6 +184,87 @@ async function runTests() {
     assert.strictEqual(usersList.status, 200);
     assert.ok(usersList.data.users.some((u) => u.email === uniqueEmail));
 
+    console.log('8. Testing Multi-Manager Registration, Approval & Strict RBAC...');
+    const mgrEmail = `mgr_${Date.now()}@example.com`;
+    const mgrRegRes = await fetch(`${baseUrl}/auth/manager/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        full_name: 'Test Manager B',
+        email: mgrEmail,
+        phone: '+91 99001 12233',
+        password: 'Password123',
+        hall_name: 'Manager B Civic Hall',
+        hall_address: '45 MG Road',
+        hall_location: 'Gubbi',
+        hall_description: 'Spacious community venue',
+        hall_capacity: 250,
+        daily_rate: 16000
+      })
+    });
+    assert.strictEqual(mgrRegRes.status, 201);
+
+    // Pending manager must be blocked from login
+    const pendingLogin = await req('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: mgrEmail, password: 'Password123', portal: 'manager' })
+    });
+    assert.strictEqual(pendingLogin.status, 403);
+
+    // Admin approves Manager B
+    const allUsers = await req('/users?role=manager', {}, adminToken);
+    const mgrB = allUsers.data.users.find((u) => u.email === mgrEmail);
+    assert.ok(mgrB);
+    const approveMgr = await req(`/users/${mgrB.id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ account_status: 'Active' })
+    }, adminToken);
+    assert.strictEqual(approveMgr.status, 200);
+
+    // Approved Manager B logs in
+    const mgrBLogin = await req('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: mgrEmail, password: 'Password123', portal: 'manager' })
+    });
+    assert.strictEqual(mgrBLogin.status, 200);
+    const mgrBToken = mgrBLogin.data.token;
+
+    // Manager A (demo manager) tries to edit Manager B's hall -> MUST FAIL with 403!
+    const mgrALogin = await req('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'manager@civicspace.org', password: 'Manager@123', portal: 'manager' })
+    });
+    assert.strictEqual(mgrALogin.status, 200);
+    const mgrAToken = mgrALogin.data.token;
+
+    const mgrBHalls = await req('/halls/manager/mine', {}, mgrBToken);
+    assert.strictEqual(mgrBHalls.status, 200);
+    assert.strictEqual(mgrBHalls.data.halls.length, 1);
+    const mgrBHallId = mgrBHalls.data.halls[0].id;
+
+    const crossEdit = await req(`/halls/${mgrBHallId}/availability`, {
+      method: 'PATCH',
+      body: JSON.stringify({ availability_status: 'Unavailable' })
+    }, mgrAToken);
+    assert.strictEqual(crossEdit.status, 403);
+
+    // Customer submits enquiry -> Manager B replies
+    const enqRes = await req('/enquiries', {
+      method: 'POST',
+      body: JSON.stringify({
+        hall_id: mgrBHallId,
+        customer_name: 'Ramesh',
+        customer_email: 'ramesh@example.com',
+        subject: 'Parking Availability',
+        message: 'Is valet parking included?'
+      })
+    });
+    assert.strictEqual(enqRes.status, 201);
+
+    const mgrBEnq = await req('/enquiries', {}, mgrBToken);
+    assert.strictEqual(mgrBEnq.status, 200);
+    assert.ok(mgrBEnq.data.enquiries.some((e) => e.id === enqRes.data.enquiry.id));
+
     console.log('ALL E2E API & DATABASE TESTS PASSED!');
   } finally {
     server.close();

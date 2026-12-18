@@ -13,13 +13,19 @@ import {
   Menu,
   X,
   ShieldCheck,
-  CheckCheck
+  CheckCheck,
+  CalendarDays,
+  MessageSquare,
+  UserCog
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { apiRequest } from '../api/client';
+import LanguageSelector from './LanguageSelector';
 
 export default function Layout({ children, title, subtitle }) {
   const { user, logout } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -27,20 +33,31 @@ export default function Layout({ children, title, subtitle }) {
   const [unreadCount, setUnreadCount] = useState(0);
 
   const isAdmin = user?.role === 'admin';
+  const isManager = user?.role === 'manager';
 
   const navItems = isAdmin
     ? [
-        { to: '/admin', label: 'Admin Dashboard', icon: LayoutDashboard, end: true },
-        { to: '/admin/bookings', label: 'Booking Requests', icon: ClipboardList },
-        { to: '/admin/halls', label: 'Manage Halls', icon: Building2 },
-        { to: '/admin/users', label: 'Registered Users', icon: Users },
-        { to: '/admin/reports', label: 'Booking Reports', icon: BarChart3 }
+        { to: '/admin', label: t('nav.adminDashboard'), icon: LayoutDashboard, end: true },
+        { to: '/admin/bookings', label: t('nav.bookingRequests'), icon: ClipboardList },
+        { to: '/admin/halls', label: t('nav.hallsApprovals'), icon: Building2 },
+        { to: '/admin/users', label: t('nav.usersManagers'), icon: Users },
+        { to: '/admin/reports', label: t('nav.bookingReports'), icon: BarChart3 }
       ]
-    : [
-        { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
-        { to: '/halls', label: 'Browse Halls', icon: Search },
-        { to: '/bookings', label: 'My Bookings', icon: CalendarCheck2 }
-      ];
+    : isManager
+      ? [
+          { to: '/manager', label: t('nav.dashboard'), icon: LayoutDashboard, end: true },
+          { to: '/manager/hall', label: t('nav.myCommunityHall'), icon: Building2 },
+          { to: '/manager/bookings', label: t('nav.manageBookings'), icon: ClipboardList },
+          { to: '/manager/calendar', label: t('nav.availabilityCalendar'), icon: CalendarDays },
+          { to: '/manager/enquiries', label: t('nav.customerEnquiries'), icon: MessageSquare },
+          { to: '/manager/reports', label: t('nav.revenueReports'), icon: BarChart3 },
+          { to: '/manager/profile', label: t('nav.profileSettings'), icon: UserCog }
+        ]
+      : [
+          { to: '/dashboard', label: t('nav.dashboard'), icon: LayoutDashboard, end: true },
+          { to: '/halls', label: t('nav.browseHalls'), icon: Search },
+          { to: '/bookings', label: t('nav.myBookings'), icon: CalendarCheck2 }
+        ];
 
   const loadNotifications = async () => {
     try {
@@ -76,14 +93,14 @@ export default function Layout({ children, title, subtitle }) {
   const SidebarContent = () => (
     <div className="flex flex-col h-full bg-navy-950 text-white">
       <div className="px-6 py-5 border-b border-white/10 flex items-center justify-between">
-        <Link to={isAdmin ? '/admin' : '/dashboard'} className="flex items-center gap-3">
+        <Link to={isAdmin ? '/admin' : isManager ? '/manager' : '/dashboard'} className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-xl bg-teal-500/20 border border-teal-400/30 flex items-center justify-center text-teal-400">
             <Building2 className="w-5 h-5" />
           </div>
           <div>
             <span className="font-bold text-lg tracking-tight text-white block leading-none">CivicSpace</span>
             <span className="text-[11px] text-teal-300/90 font-medium tracking-wide">
-              {isAdmin ? 'Admin Console' : 'Hall Portal'}
+              {isAdmin ? 'Admin Console' : isManager ? 'Manager Portal' : 'Hall Portal'}
             </span>
           </div>
         </Link>
@@ -141,7 +158,7 @@ export default function Layout({ children, title, subtitle }) {
           className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-white/8 hover:bg-rose-500/20 hover:text-rose-200 text-slate-300 text-xs font-semibold transition-colors"
         >
           <LogOut className="w-4 h-4" />
-          Sign Out
+          {t('nav.signOut')}
         </button>
       </div>
     </div>
@@ -182,6 +199,7 @@ export default function Layout({ children, title, subtitle }) {
           </div>
 
           <div className="flex items-center gap-3">
+            <LanguageSelector />
             <div className="relative">
               <button
                 onClick={() => setNotifOpen((o) => !o)}

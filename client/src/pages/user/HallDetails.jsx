@@ -1,4 +1,3 @@
-import { DEMO_ENABLED } from '../../utils/demo';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -20,6 +19,7 @@ import { apiRequest } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { formatINR } from '../../utils/currency';
+import { DEMO_ENABLED } from '../../utils/demo';
 
 const EVENT_PURPOSES = [
   'Community Meeting',

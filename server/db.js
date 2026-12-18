@@ -4,13 +4,9 @@ const fs = require('fs');
 const bcrypt = require('bcryptjs');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
-const UPLOADS_HALLS_DIR = path.join(__dirname, '..', 'uploads', 'halls');
 
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-if (!fs.existsSync(UPLOADS_HALLS_DIR)) {
-  fs.mkdirSync(UPLOADS_HALLS_DIR, { recursive: true });
 }
 
 const DB_PATH = path.join(DATA_DIR, 'community_hall.db');
@@ -26,7 +22,9 @@ function initSchema() {
       phone TEXT NOT NULL,
       organization TEXT DEFAULT '',
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user', 'admin')),
+      role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user', 'admin', 'manager')),
+      account_status TEXT NOT NULL DEFAULT 'Active' CHECK(account_status IN ('Active', 'Pending', 'Rejected', 'Deactivated')),
+      verification_doc TEXT DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -79,13 +77,127 @@ function initSchema() {
       mime TEXT NOT NULL,
       data BLOB NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS hall_blocked_dates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      hall_id INTEGER NOT NULL REFERENCES halls(id) ON DELETE CASCADE,
+      blocked_date TEXT NOT NULL,
+      reason TEXT DEFAULT 'Blocked by manager',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(hall_id, blocked_date)
+    );
+
+    CREATE TABLE IF NOT EXISTS enquiries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      hall_id INTEGER NOT NULL REFERENCES halls(id) ON DELETE CASCADE,
+      user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      customer_name TEXT NOT NULL,
+      customer_email TEXT NOT NULL,
+      customer_phone TEXT DEFAULT '',
+      subject TEXT NOT NULL,
+      message TEXT NOT NULL,
+      reply TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Open' CHECK(status IN ('Open', 'Replied')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      replied_at TEXT
+    );
   `);
 }
 
-function createHallSvg(filename, title, subtitle, accentColor, bgStart, bgEnd, styleVariant) {
-  const filePath = path.join(UPLOADS_HALLS_DIR, filename);
-  if (fs.existsSync(filePath)) return `/uploads/halls/${filename}`;
 
+function runMigrations() {
+  // 1. Upgrade users table if account_status column is missing (preserves all existing rows & IDs)
+  const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!userCols.includes('account_status')) {
+    // Dropping the old users table can wipe tables that point to it when the database keeps
+    // foreign keys switched on, so keep copies and put anything missing back afterwards.
+    db.exec(`
+      DROP TABLE IF EXISTS bookings_backup;
+      DROP TABLE IF EXISTS notifications_backup;
+      CREATE TABLE bookings_backup AS SELECT * FROM bookings;
+      CREATE TABLE notifications_backup AS SELECT * FROM notifications;
+    `);
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE users_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        full_name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        phone TEXT NOT NULL,
+        organization TEXT DEFAULT '',
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user', 'admin', 'manager')),
+        account_status TEXT NOT NULL DEFAULT 'Active' CHECK(account_status IN ('Active', 'Pending', 'Rejected', 'Deactivated')),
+        verification_doc TEXT DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO users_new (id, full_name, email, phone, organization, password_hash, role, account_status, created_at)
+      SELECT id, full_name, email, phone, organization, password_hash, role, 'Active', created_at FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_new RENAME TO users;
+      PRAGMA foreign_keys = ON;
+    `);
+    db.exec(`
+      INSERT OR IGNORE INTO bookings SELECT * FROM bookings_backup;
+      INSERT OR IGNORE INTO notifications SELECT * FROM notifications_backup;
+      DROP TABLE bookings_backup;
+      DROP TABLE notifications_backup;
+    `);
+  }
+
+  // 2. Add new columns to halls if missing
+  const hallCols = db.prepare('PRAGMA table_info(halls)').all().map((c) => c.name);
+  if (!hallCols.includes('manager_id')) {
+    db.exec('ALTER TABLE halls ADD COLUMN manager_id INTEGER REFERENCES users(id) ON DELETE SET NULL;');
+  }
+  if (!hallCols.includes('approval_status')) {
+    db.exec("ALTER TABLE halls ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'Approved';");
+  }
+  if (!hallCols.includes('contact_phone')) {
+    db.exec("ALTER TABLE halls ADD COLUMN contact_phone TEXT DEFAULT '';");
+  }
+  if (!hallCols.includes('contact_email')) {
+    db.exec("ALTER TABLE halls ADD COLUMN contact_email TEXT DEFAULT '';");
+  }
+  if (!hallCols.includes('event_types')) {
+    db.exec("ALTER TABLE halls ADD COLUMN event_types TEXT NOT NULL DEFAULT '[\"Community Meeting\",\"Cultural Program\",\"Educational Seminar\",\"Workshop / Training\"]';");
+  }
+
+  // 3. Add payment_status to bookings if missing
+  const bookingCols = db.prepare('PRAGMA table_info(bookings)').all().map((c) => c.name);
+  if (!bookingCols.includes('payment_status')) {
+    db.exec("ALTER TABLE bookings ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'Pending';");
+    db.exec("UPDATE bookings SET payment_status = 'Paid' WHERE status = 'Approved';");
+  }
+
+  // 4. Create indexes
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_halls_manager_id ON halls(manager_id);
+    CREATE INDEX IF NOT EXISTS idx_bookings_hall_id ON bookings(hall_id);
+    CREATE INDEX IF NOT EXISTS idx_bookings_user_id ON bookings(user_id);
+    CREATE INDEX IF NOT EXISTS idx_enquiries_hall_id ON enquiries(hall_id);
+    CREATE INDEX IF NOT EXISTS idx_blocked_dates_hall_date ON hall_blocked_dates(hall_id, blocked_date);
+  `);
+
+}
+
+// Local testing only: a demo manager (never created on the live site).
+function seedDemoManager() {
+  if (isProduction) return;
+  const existingManager = db.prepare("SELECT id FROM users WHERE role = 'manager' LIMIT 1").get();
+  if (!existingManager) {
+    const mgrHash = bcrypt.hashSync('Manager@123', 10);
+    const mgrRes = db.prepare(`
+      INSERT INTO users (full_name, email, phone, organization, password_hash, role, account_status)
+      VALUES (?, ?, ?, ?, ?, 'manager', 'Active')
+    `).run('Vikram Rao', 'manager@civicspace.org', '+91 98800 55443', 'Emerald Pavilion Management', mgrHash);
+    const mgrId = Number(mgrRes.lastInsertRowid);
+    db.prepare("UPDATE halls SET manager_id = ? WHERE name = 'Emerald Pavilion Hall' AND manager_id IS NULL").run(mgrId);
+  }
+}
+
+
+function createHallSvg(filename, title, subtitle, accentColor, bgStart, bgEnd, styleVariant) {
   const motifs = {
     auditorium: `
       <rect x="140" y="130" width="520" height="230" rx="14" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.22)" stroke-width="2"/>
@@ -152,8 +264,25 @@ function createHallSvg(filename, title, subtitle, accentColor, bgStart, bgEnd, s
   <text x="72" y="438" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="500" fill="#99F6E4">${subtitle}</text>
 </svg>`;
 
-  fs.writeFileSync(filePath, svg, 'utf8');
+  db.prepare('INSERT OR REPLACE INTO uploads (name, mime, data) VALUES (?, ?, ?)')
+    .run(filename, 'image/svg+xml', Buffer.from(svg, 'utf8'));
   return `/uploads/halls/${filename}`;
+}
+
+// The sample hall pictures live in the database too, so they come back after every restart.
+function ensureSampleImages() {
+  const samples = [
+    ['grand-civic.svg', 'Grand Civic Auditorium', 'Downtown Civic Center • 450 Guests', '#14B8A6', '#0F2942', '#1B3B5A', 'auditorium'],
+    ['emerald-pavilion.svg', 'Emerald Pavilion Hall', 'Northpark Community Zone • 220 Guests', '#2DD4BF', '#0D3B4C', '#0F2942', 'pavilion'],
+    ['sapphire-summit.svg', 'Sapphire Executive Summit Room', 'Tech Corridor • 90 Guests', '#38BDF8', '#0F2942', '#1E3A5F', 'conference'],
+    ['harborview-banquet.svg', 'Harborview Banquet & Reception Hall', 'Eastside Waterfront • 320 Guests', '#14B8A6', '#102A43', '#243B53', 'banquet'],
+    ['heritage-cultural.svg', 'Heritage Cultural Amphitheater', 'Old Town Square • 180 Guests', '#5EEAD4', '#162D4C', '#0F2942', 'cultural'],
+    ['westgate-commons.svg', 'Westgate Community Commons', 'Westgate Suburb • 140 Guests', '#94A3B8', '#1E293B', '#0F2942', 'garden']
+  ];
+  const have = new Set(db.prepare('SELECT name FROM uploads WHERE name LIKE ?').all('%.svg').map((r) => r.name));
+  for (const sample of samples) {
+    if (!have.has(sample[0])) createHallSvg(...sample);
+  }
 }
 
 function seedDatabase() {
@@ -379,7 +508,7 @@ function syncAdminAccount() {
 
   const hash = bcrypt.hashSync(password, 10);
   if (existing) {
-    db.prepare("UPDATE users SET password_hash = ?, role = 'admin' WHERE id = ?").run(hash, existing.id);
+    db.prepare("UPDATE users SET password_hash = ?, role = 'admin', account_status = 'Active' WHERE id = ?").run(hash, existing.id);
   } else {
     db.prepare(`
       INSERT INTO users (full_name, email, phone, organization, password_hash, role)
@@ -390,8 +519,11 @@ function syncAdminAccount() {
 }
 
 initSchema();
+runMigrations();
 seedDatabase();
+seedDemoManager();
+ensureSampleImages();
 syncAdminAccount();
 convertLegacyRatesToINR();
 
-module.exports = { db, UPLOADS_HALLS_DIR };
+module.exports = { db };

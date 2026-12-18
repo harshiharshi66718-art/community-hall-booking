@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLanguage } from '../context/LanguageContext';
 
 const STATUS_CONFIG = {
   Pending: 'bg-amber-50 text-amber-700 border-amber-200',
@@ -11,11 +12,12 @@ const STATUS_CONFIG = {
 };
 
 export default function StatusBadge({ status }) {
+  const { t } = useLanguage();
   const classes = STATUS_CONFIG[status] || 'bg-slate-100 text-slate-700 border-slate-200';
   return (
     <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${classes}`}>
       <span className="w-1.5 h-1.5 rounded-full bg-current opacity-80" />
-      {status}
+      {t(`status.${status}`, status)}
     </span>
   );
 }
